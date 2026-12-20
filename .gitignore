@@ -39,6 +39,6 @@ Homestead.yaml
 
 # Git credentials
 /config/git/github-key
-
+/config/git/github-site-key
 
 dylan-baker.software
