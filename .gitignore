@@ -37,8 +37,11 @@ Homestead.json
 Homestead.yaml
 
 
-# Git credentials
-/config/git/github-key
-/config/git/github-site-key
+# Committed template for the platform .env
+!/.env.example
 
-dylan-baker.software
+# Deployment lock
+/.deploy.lock
+
+# Nested site repository (separate Git repository)
+/dylan-baker.software/

@@ -4,13 +4,15 @@ services:
     container_name: dbs-site
     depends_on:
       - php
+    # Direct access for local checks only. Public traffic arrives through the
+    # reverse proxy over the reverse-proxy-network network, not this port.
     ports:
-      - 8080:80
+      - 127.0.0.1:8080:80
     networks:
       - default
-      - proxynet
+      - reverse-proxy-network
     volumes:
-      - ./site:/var/www/html
+      - ./dylan-baker.software:/var/www/html
       - ./config/conf.d:/etc/nginx/conf.d/:ro
     restart: unless-stopped
 
@@ -19,27 +21,46 @@ services:
       context: .
       args:
         INSTALL_XDEBUG: ${INSTALL_XDEBUG:-false}
+        # UID of the host user that owns and deploys ./dylan-baker.software.
+        # setup.sh and deploy.sh record it in .env.
+        HOST_UID: ${HOST_UID:-1000}
     container_name: dbs-php
     extra_hosts:
       - "host.docker.internal:${DOCKER_HOST_IP:-host-gateway}"
     volumes:
       - ./config/php/custom.ini:/usr/local/etc/php/conf.d/custom.ini:ro
-      - ./site:/var/www/html
+      - ./dylan-baker.software:/var/www/html
+    # Site deploy key for Statamic's git pushes, mounted read-only.
+    secrets:
+      - source: site_deploy_key
+        target: site_deploy_key
     restart: unless-stopped
 
   node:
     image: node:22-alpine
     container_name: dbs-node
+    # Same host user as the PHP container, so node_modules and public/build are
+    # never root-owned in the bind-mounted checkout.
+    user: "${HOST_UID:-1000}:33"
+    environment:
+      HOME: /tmp
+      npm_config_cache: /tmp/.npm
+      npm_config_update_notifier: "false"
     working_dir: /app
     volumes:
-      - ./site:/app
+      - ./dylan-baker.software:/app
     networks:
       - default
-      - proxynet
+      - reverse-proxy-network
     command: ["tail", "-f", "/dev/null"]
     restart: unless-stopped
 
+secrets:
+  site_deploy_key:
+    # Machine-specific path, set in the platform .env (never committed).
+    file: ${GITHUB_SITE_KEY_PATH:?Set GITHUB_SITE_KEY_PATH in the platform .env (see .env.example)}
+
 networks:
-    proxynet:
-      name: proxynet
+    reverse-proxy-network:
+      name: reverse-proxy-network
       external: true

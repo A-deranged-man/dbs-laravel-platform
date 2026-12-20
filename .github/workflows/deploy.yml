@@ -1,0 +1,113 @@
+name: Deploy platform
+
+# Deploys pushes to main to the production server. Only pushes to main in this
+# repository and manual runs trigger it: never pull requests, so no secret is
+# ever exposed to code from a fork.
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+# The job needs no GitHub token permissions.
+permissions: {}
+
+# One production deployment of this repository at a time; a newer push waits
+# instead of cancelling one that is half done. The server additionally
+# serialises platform and site deployments with a lock.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to production
+    if: github.repository == 'A-deranged-man/dbs-laravel-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Holds the deployment secrets. Add required reviewers and restrict it to the
+    # main branch in Settings > Environments (see "Setting up automated
+    # deployment" in the README).
+    environment: production
+    steps:
+      # Connects to the server with a deploy-only SSH key. On the server that key
+      # is restricted in authorized_keys to one forced command (this repository's
+      # deploy script), so no command, server path or branch is sent from here.
+      # Secrets reach the script only through environment variables and files
+      # with mode 600 in a temporary directory that is removed afterwards. Never
+      # add `set -x`, `ssh -v` or `echo` of these values to this step.
+      - name: Run the server-side deployment
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/deploy.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+
+          missing=0
+          for name in DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY DEPLOY_SSH_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The $name secret is not set in the production environment."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          port="${DEPLOY_SSH_PORT:-22}"
+          if ! [[ "$DEPLOY_SSH_HOST" =~ ^[A-Za-z0-9.:-]+$ ]]; then
+            echo "::error::DEPLOY_SSH_HOST must be a bare host name or IP address."
+            exit 1
+          fi
+          if ! [[ "$DEPLOY_SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+            echo "::error::DEPLOY_SSH_USER is not a valid user name."
+            exit 1
+          fi
+          if ! [[ "$port" =~ ^[0-9]{1,5}$ ]]; then
+            echo "::error::DEPLOY_SSH_PORT must be a port number."
+            exit 1
+          fi
+
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$work/key"
+          # Known-hosts entries are stored for the alias "deploy-target"
+          # so the secret holds no host name or IP address.
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$work/known_hosts"
+          {
+            echo "Host deploy-target"
+            echo "  HostName $DEPLOY_SSH_HOST"
+            echo "  Port $port"
+            echo "  User $DEPLOY_SSH_USER"
+            echo "  HostKeyAlias deploy-target"
+            echo "  IdentityFile $work/key"
+            echo "  IdentitiesOnly yes"
+            echo "  IdentityAgent none"
+            echo "  UserKnownHostsFile $work/known_hosts"
+            echo "  GlobalKnownHostsFile /dev/null"
+            echo "  StrictHostKeyChecking yes"
+            echo "  UpdateHostKeys no"
+            echo "  CheckHostIP no"
+            echo "  BatchMode yes"
+            echo "  ForwardAgent no"
+            echo "  ClearAllForwardings yes"
+            echo "  RequestTTY no"
+            echo "  ConnectTimeout 30"
+            echo "  ServerAliveInterval 30"
+            echo "  LogLevel QUIET"
+          } > "$work/ssh_config"
+
+          # The server script writes all of its (redacted) output to stdout. The
+          # ssh client's own error messages go to a file that is never printed,
+          # because they can name the host.
+          status=0
+          ssh -F "$work/ssh_config" deploy-target < /dev/null 2> "$work/ssh.err" || status=$?
+          if [ "$status" -eq 255 ]; then
+            echo "::error::The SSH connection or authentication failed. Details are withheld from this public log; reproduce the connection from a trusted machine."
+          elif [ "$status" -ne 0 ]; then
+            echo "::error::The server-side deployment failed (exit $status). See the output above."
+          fi
+          exit "$status"

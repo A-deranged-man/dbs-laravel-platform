@@ -1,0 +1,4 @@
+# The PHP image needs only the two files below. Everything else stays out of Docker build context.
+*
+!docker-php-entrypoint.sh
+!config/ssh/github_known_hosts
