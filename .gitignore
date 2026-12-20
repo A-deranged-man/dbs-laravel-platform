@@ -1,10 +1,44 @@
-/.idea/
-/.vscode/
+# Dependencies
+/vendor/
 /node_modules/
-/dist/
-/build/
-.DS_Store
+
+# Environment
 .env
-*.log
+.env.*
+.env.backup
+.env.production
+
+# Build artifacts
+/public/build/
+/public/hot/
+/public/static/
+/public/storage
+
+# Laravel runtime
+/storage/*.key
+/storage/pail/
+/storage/logs/
+/storage/framework/cache/
+/storage/framework/sessions/
+/storage/framework/views/
+
+# Statamic runtime cache
+/storage/statamic/
+
+# Database
+/database/database.sqlite
+
+# PHP tooling
+.phpunit.result.cache
+/.phpunit.cache/
+.phpactor.json
+/auth.json
+Homestead.json
+Homestead.yaml
+
+
+# Git credentials
+/config/git/github-key
+
 
 dylan-baker.software
